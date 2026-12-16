@@ -34,7 +34,11 @@ import numpy as np
 import pytest
 
 import pydecklink
-from _loopback import connect_ip_flows, skip_if_half_duplex_self_loopback
+from _loopback import (
+    connect_ip_flows,
+    disconnect_ip_flows,
+    skip_if_half_duplex_self_loopback,
+)
 
 _HAS_SDK = getattr(pydecklink, "HAS_SDK", False)
 
@@ -68,6 +72,12 @@ else:
     WIDTH = HEIGHT = FRAME_BYTES = ROW_BYTES = 0
     FPS = 0.0
     TIMESCALE = FRAME_DURATION = 0
+
+
+#: How long a loopback input may take to lock to the output. An IP input
+#: takes seconds; a count of pops is no budget, because the input delivers
+#: no-signal frames at frame rate while it waits.
+SIGNAL_WAIT_S = 15
 
 
 def _luma_band_frame() -> np.ndarray:
@@ -132,14 +142,32 @@ def input_device(output_device):
 
 
 def _teardown_loopback(output_device, input_device) -> None:
+    # The IP flows go after capture stops: disabling a flow holds the GIL,
+    # and a running capture thread may be waiting for it to call a Python
+    # allocator.
     for step in (
         output_device.stop_scheduled_playback,
         input_device.stop_streams,
         input_device.disable_video_input,
+        lambda: disconnect_ip_flows(output_device, input_device),
         output_device.disable_video_output,
     ):
         with contextlib.suppress(RuntimeError):
             step()
+
+
+def _enable_output_and_connect(output_device, input_device) -> None:
+    """Enables the output in ``MODE`` and points an IP input at it.
+
+    An IP output's SDP follows the frames it sends, so on an IP card one grey
+    8-bit frame goes out before the flows connect. On SDI this only enables
+    the output.
+    """
+    output_device.enable_video_output(MODE)
+    if output_device.ip_extensions is not None:
+        grey = np.full(FRAME_BYTES, 0x80, dtype=np.uint8)
+        output_device.display_frame_sync(grey, WIDTH, HEIGHT, ROW_BYTES, PIXEL_FORMAT)
+    connect_ip_flows(output_device, input_device, WIDTH, HEIGHT)
 
 
 @pytest.fixture()
@@ -155,7 +183,7 @@ def loopback_pair(output_device, input_device):
     output left enabled would deny every later test the sub-device.
     """
     try:
-        output_device.enable_video_output(MODE)
+        _enable_output_and_connect(output_device, input_device)
         input_device.enable_video_input(MODE, PIXEL_FORMAT)
         input_device.start_streams()
         yield output_device, input_device
@@ -168,7 +196,7 @@ def loopback_detect(output_device, input_device):
     """Loopback with input format detection enabled (for the detection test).
     Tears down on a setup failure too, as ``loopback_pair`` does."""
     try:
-        output_device.enable_video_output(MODE)
+        _enable_output_and_connect(output_device, input_device)
         input_device.enable_video_input(
             MODE,
             PIXEL_FORMAT,
@@ -335,11 +363,22 @@ class TestPassthroughStreaming:
 
         # The input stream was started in the fixture before output had
         # any data, so the input queue may be backed up with no-signal
-        # frames. Drain them without scheduling more output — the
-        # pre-roll above keeps the output fed during this drain.
+        # frames. Drain them, and keep the output fed meanwhile: an IP
+        # input takes longer to lock than the pre-roll lasts, and once the
+        # playhead passes the last scheduled frame every later one is late.
         signal_acquired = False
         for _ in range(200):
             frame = in_dev.pop_capture_frame(timeout_ms=1000)
+            with contextlib.suppress(RuntimeError):
+                mf = out_dev.acquire_output_frame(timeout_ms=50)
+                mf.data[:] = 0x80
+                out_dev.schedule_output_frame(
+                    mf,
+                    display_time=display_time,
+                    duration=FRAME_DURATION,
+                    timescale=TIMESCALE,
+                )
+                display_time += FRAME_DURATION
             if frame is not None and frame.has_signal:
                 signal_acquired = True
                 break
@@ -473,6 +512,16 @@ class TestCustomAllocatorZeroCopy:
                     timescale=TIMESCALE,
                 )
 
+            # Pre-roll output and start playback. Playback runs before the
+            # input is set up so an IP output's SDP describes the stream
+            # (SDK manual 2.4.15.1); an IP input needs that SDP as its peer
+            # before capture is enabled (2.4.15.2).
+            for i in range(preroll):
+                schedule_pattern(i * FRAME_DURATION)
+            output_device.start_scheduled_playback(start_time=0, timescale=TIMESCALE)
+            display_time = preroll * FRAME_DURATION
+            connect_ip_flows(output_device, input_device, WIDTH, HEIGHT)
+
             # Set up input side with the custom allocator.
             input_device.enable_video_input_with_allocator(
                 mode=MODE,
@@ -496,12 +545,6 @@ class TestCustomAllocatorZeroCopy:
             allocated_after_prefill = in_alloc.allocated_count
 
             input_device.start_streams()
-
-            # Pre-roll output and start playback.
-            for i in range(preroll):
-                schedule_pattern(i * FRAME_DURATION)
-            output_device.start_scheduled_playback(start_time=0, timescale=TIMESCALE)
-            display_time = preroll * FRAME_DURATION
 
             # Drain no-signal frames until signal locks.
             signal_acquired = False
@@ -560,7 +603,6 @@ class TestInputFormatChange:
     """
 
     NEW_MODE = pydecklink.DisplayMode.HD720p50 if _HAS_SDK else None
-    SIGNAL_WAIT_S = 15
 
     def _hold_new_mode_frame(self, output_device) -> tuple[int, int]:
         """Hold one grey 8-bit YUV frame in ``NEW_MODE``; return its size."""
@@ -578,7 +620,7 @@ class TestInputFormatChange:
         A time budget, not a pop count: the input delivers no-signal frames
         at frame rate while it waits for the signal. Skips on timeout.
         """
-        deadline = time.monotonic() + self.SIGNAL_WAIT_S
+        deadline = time.monotonic() + SIGNAL_WAIT_S
         while time.monotonic() < deadline:
             frame = pop(timeout_ms=1000)
             if (
@@ -591,10 +633,9 @@ class TestInputFormatChange:
 
     def test_input_follows_a_mode_change(self, output_device, input_device):
         """Capture resumes in the new mode, and the input reports it."""
-        disconnect = None
         try:
             width, height = self._hold_new_mode_frame(output_device)
-            disconnect = connect_ip_flows(output_device, input_device)
+            connect_ip_flows(output_device, input_device, width, height)
             input_device.enable_video_input(
                 MODE,
                 PIXEL_FORMAT,
@@ -605,8 +646,6 @@ class TestInputFormatChange:
             self._wait_for_frame(input_device.pop_capture_frame, width, height)
             assert input_device.current_input_format.mode == self.NEW_MODE
         finally:
-            if disconnect is not None:
-                disconnect()
             _teardown_loopback(output_device, input_device)
 
     def test_custom_allocator_survives_the_restart(self, output_device, input_device):
@@ -620,10 +659,9 @@ class TestInputFormatChange:
         """
         allocated: list[tuple[int, int]] = []
         provider = _libc_allocator_provider(allocated)
-        disconnect = None
         try:
             width, height = self._hold_new_mode_frame(output_device)
-            disconnect = connect_ip_flows(output_device, input_device)
+            connect_ip_flows(output_device, input_device, width, height)
             input_device.enable_video_input_with_allocator(
                 mode=MODE,
                 pixel_format=PIXEL_FORMAT,
@@ -642,8 +680,6 @@ class TestInputFormatChange:
                 "the custom allocator provided"
             )
         finally:
-            if disconnect is not None:
-                disconnect()
             _teardown_loopback(output_device, input_device)
 
 
@@ -667,6 +703,15 @@ def _capture_after_sync_frame(output_device, input_device, metadata, zero_copy):
         frame.set_hdr_metadata(metadata)
     output_device.display_frame_sync_frame(frame)
 
+    connect_ip_flows(
+        output_device,
+        input_device,
+        WIDTH,
+        HEIGHT,
+        depth=10,
+        colorimetry="BT709" if metadata is None else "BT2100",
+        tcs="SDR" if metadata is None else "PQ",
+    )
     input_device.enable_video_input(MODE, pixel_format, zero_copy=zero_copy)
     input_device.start_streams()
     pop = (
@@ -674,7 +719,8 @@ def _capture_after_sync_frame(output_device, input_device, metadata, zero_copy):
         if zero_copy
         else input_device.pop_capture_frame
     )
-    for _ in range(60):
+    deadline = time.monotonic() + SIGNAL_WAIT_S
+    while time.monotonic() < deadline:
         captured = pop(timeout_ms=1000)
         if captured is not None and captured.has_signal:
             return captured
