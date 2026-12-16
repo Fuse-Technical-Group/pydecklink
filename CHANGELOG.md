@@ -1,3 +1,10 @@
+## [1.4.2](https://github.com/Fuse-Technical-Group/pydecklink/compare/v1.4.1...v1.4.2) (2026-12-16)
+
+
+### Bug Fixes
+
+* **connectors:** return None when the active profile is outside ProfileID ([#256](https://github.com/Fuse-Technical-Group/pydecklink/issues/256)) ([b52e091](https://github.com/Fuse-Technical-Group/pydecklink/commit/b52e0918bce8fda55bfd611d0af7368acef66fd7)), closes [#235](https://github.com/Fuse-Technical-Group/pydecklink/issues/235)
+
 ## [1.4.1](https://github.com/Fuse-Technical-Group/pydecklink/compare/v1.4.0...v1.4.1) (2026-11-18)
 
 
