@@ -149,8 +149,13 @@ void init_decklink_input(nb::module_& m, nb::class_<Device>& device) {
         [](Device& self) {
             if (!self.input_)
                 throw std::runtime_error("Video input not enabled");
-            self.input_->SetCallback(nullptr);
-            self.input_->DisableVideoInput();
+            {
+                // The SDK waits for its capture thread, which may be waiting
+                // for the GIL to call a Python allocator.
+                nb::gil_scoped_release release;
+                self.input_->SetCallback(nullptr);
+                self.input_->DisableVideoInput();
+            }
             self.input_callback_ = ComPtr<InputCallback>();
             self.input_ = ComPtr<IDeckLinkInput>();
         },
@@ -170,7 +175,14 @@ void init_decklink_input(nb::module_& m, nb::class_<Device>& device) {
         [](Device& self) {
             if (!self.input_)
                 throw std::runtime_error("Video input not enabled");
-            HRESULT hr = self.input_->StopStreams();
+            HRESULT hr;
+            {
+                // The SDK waits for its capture thread, which may be waiting
+                // for the GIL to call a Python allocator. Take the GIL back
+                // before throwing.
+                nb::gil_scoped_release release;
+                hr = self.input_->StopStreams();
+            }
             if (hr != S_OK)
                 throw std::runtime_error("StopStreams failed (HRESULT " + std::to_string(hr) + ")");
         },

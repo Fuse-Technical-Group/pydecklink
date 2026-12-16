@@ -204,6 +204,7 @@ void init_decklink_allocator(nb::module_& m, nb::class_<Device>& device) {
             self.input_callback_ = ComPtr<InputCallback>(
                 new InputCallback(self.input_, input_queue_depth, zero_copy));
             self.input_callback_->set_current_format(mode, pixel_format, flags);
+            self.input_callback_->set_allocator_provider(provider.get());
             bool format_detection = (flags & bmdVideoInputEnableFormatDetection) != 0;
             self.input_callback_->set_format_detection(format_detection);
             self.input_->SetCallback(self.input_callback_.get());

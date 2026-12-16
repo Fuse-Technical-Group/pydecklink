@@ -132,6 +132,13 @@ public:
 
     void set_timescale(int64_t ts) { timescale_ = ts; }
 
+    /// Keeps the provider the input was enabled with, so a format change
+    /// re-enables capture into the same allocators.
+    void set_allocator_provider(IDeckLinkVideoBufferAllocatorProvider* provider) {
+        if (provider) provider->AddRef();
+        allocator_provider_ = ComPtr<IDeckLinkVideoBufferAllocatorProvider>(provider);
+    }
+
     // IUnknown
     HRESULT QueryInterface(REFIID, void**) override { return E_NOINTERFACE; }
     ULONG AddRef() override { return ++ref_count_; }
@@ -182,7 +189,12 @@ public:
         // AutomaticModeDetection sample: pause, re-enable in place, drop
         // frames buffered in the old format, start.
         input_->PauseStreams();
-        HRESULT hr = input_->EnableVideoInput(new_mode, new_pf, new_flags);
+        // A plain EnableVideoInput drops the allocator provider, and capture
+        // falls back to SDK-owned buffers.
+        HRESULT hr = allocator_provider_
+            ? input_->EnableVideoInputWithAllocatorProvider(
+                  new_mode, new_pf, new_flags, allocator_provider_.get())
+            : input_->EnableVideoInput(new_mode, new_pf, new_flags);
         input_->FlushStreams();
         input_->StartStreams();
 
@@ -312,6 +324,7 @@ private:
     bool format_detection_enabled_;
     bool zero_copy_;
     int64_t timescale_ = 10000000;  // Default 10MHz.
+    ComPtr<IDeckLinkVideoBufferAllocatorProvider> allocator_provider_;
 
     std::mutex queue_mutex_;
     std::condition_variable queue_cv_;
