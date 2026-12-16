@@ -1,3 +1,10 @@
+## [1.4.4](https://github.com/Fuse-Technical-Group/pydecklink/compare/v1.4.3...v1.4.4) (2026-12-16)
+
+
+### Bug Fixes
+
+* **input:** keep the custom allocator through a format change ([#259](https://github.com/Fuse-Technical-Group/pydecklink/issues/259)) ([293b731](https://github.com/Fuse-Technical-Group/pydecklink/commit/293b7318b004186cd99ac7c234aa0ecd1874817f)), closes [#258](https://github.com/Fuse-Technical-Group/pydecklink/issues/258)
+
 ## [1.4.3](https://github.com/Fuse-Technical-Group/pydecklink/compare/v1.4.2...v1.4.3) (2026-12-16)
 
 
