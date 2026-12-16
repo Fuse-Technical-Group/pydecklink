@@ -146,6 +146,10 @@ public:
             IDeckLinkDisplayMode* newMode,
             BMDDetectedVideoInputFormatFlags flags) override {
         if (!format_detection_enabled_) return S_OK;
+        // A field-dominance change alone keeps the capture mode valid.
+        if (!(events & (bmdVideoInputDisplayModeChanged |
+                        bmdVideoInputColorspaceChanged)))
+            return S_OK;
 
         // Determine new pixel format from detected flags.
         _BMDPixelFormat new_pf = bmdFormat8BitYUV;
@@ -166,19 +170,26 @@ public:
 
         BMDDisplayMode new_mode = newMode->GetDisplayMode();
 
-        // Update current format info.
-        {
-            std::lock_guard<std::mutex> lock(format_mutex_);
-            current_format_.mode = static_cast<_BMDDisplayMode>(new_mode);
-            current_format_.pixel_format = new_pf;
-        }
+        // Keep the flags the caller enabled with; only the 3D bit follows
+        // the signal.
+        uint32_t new_flags = current_format().flags;
+        if (flags & bmdDetectedVideoInputDualStream3D)
+            new_flags |= bmdVideoInputDualStream3D;
+        else
+            new_flags &= ~static_cast<uint32_t>(bmdVideoInputDualStream3D);
 
-        // Reconfigure: stop, disable, re-enable, restart.
-        input_->StopStreams();
-        input_->DisableVideoInput();
-        input_->EnableVideoInput(new_mode, new_pf,
-                                 bmdVideoInputEnableFormatDetection);
+        // The restart sequence from SDK manual §2.4.6 and its
+        // AutomaticModeDetection sample: pause, re-enable in place, drop
+        // frames buffered in the old format, start.
+        input_->PauseStreams();
+        HRESULT hr = input_->EnableVideoInput(new_mode, new_pf, new_flags);
+        input_->FlushStreams();
         input_->StartStreams();
+
+        // Report the new format only once the input runs in it.
+        if (hr == S_OK)
+            set_current_format(static_cast<_BMDDisplayMode>(new_mode), new_pf,
+                               static_cast<_BMDVideoInputFlags>(new_flags));
 
         return S_OK;
     }

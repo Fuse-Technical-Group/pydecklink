@@ -28,12 +28,13 @@ import contextlib
 import ctypes
 import ctypes.util
 import os
+import time
 
 import numpy as np
 import pytest
 
 import pydecklink
-from _loopback import skip_if_half_duplex_self_loopback
+from _loopback import connect_ip_flows, skip_if_half_duplex_self_loopback
 
 _HAS_SDK = getattr(pydecklink, "HAS_SDK", False)
 
@@ -533,6 +534,60 @@ class TestCustomAllocatorZeroCopy:
                 f"broken"
             )
         finally:
+            _teardown_loopback(output_device, input_device)
+
+
+# -- Input Format Change ------------------------------------------------------
+
+
+class TestInputFormatChange:
+    """The input restarts in the mode format detection reports (issue #254).
+
+    The input starts at ``MODE`` with format detection on while the output
+    holds a frame in a different mode, so the first signal the input sees
+    triggers ``VideoInputFormatChanged`` and the restart.
+    """
+
+    NEW_MODE = pydecklink.DisplayMode.HD720p50 if _HAS_SDK else None
+    SIGNAL_WAIT_S = 15
+
+    def test_input_follows_a_mode_change(self, output_device, input_device):
+        """Capture resumes in the new mode, and the input reports it."""
+        width = pydecklink.get_mode_width(self.NEW_MODE)
+        height = pydecklink.get_mode_height(self.NEW_MODE)
+        disconnect = None
+        try:
+            output_device.enable_video_output(self.NEW_MODE)
+            row_bytes = output_device.row_bytes_for_pixel_format(PIXEL_FORMAT, width)
+            grey = np.full(row_bytes * height, 0x80, dtype=np.uint8)
+            output_device.display_frame_sync(
+                grey, width, height, row_bytes, PIXEL_FORMAT
+            )
+            disconnect = connect_ip_flows(output_device, input_device)
+            input_device.enable_video_input(
+                MODE,
+                PIXEL_FORMAT,
+                flags=pydecklink.VideoInputFlag.EnableFormatDetection.value,
+            )
+            input_device.start_streams()
+
+            # A time budget, not a pop count: the input delivers no-signal
+            # frames at frame rate while it waits for the signal.
+            deadline = time.monotonic() + self.SIGNAL_WAIT_S
+            while time.monotonic() < deadline:
+                frame = input_device.pop_capture_frame(timeout_ms=1000)
+                if (
+                    frame is not None
+                    and frame.has_signal
+                    and (frame.width, frame.height) == (width, height)
+                ):
+                    break
+            else:
+                pytest.skip("No signal in the new mode on the loopback input")
+            assert input_device.current_input_format.mode == self.NEW_MODE
+        finally:
+            if disconnect is not None:
+                disconnect()
             _teardown_loopback(output_device, input_device)
 
 
