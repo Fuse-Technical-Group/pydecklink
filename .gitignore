@@ -31,3 +31,6 @@ vendor/Blackmagic DeckLink SDK 16.0/Win/*
 
 # Local-only working files (e.g. symphonize/conduct progress trackers)
 *.local.md
+
+# Installed by `vale sync` from the Packages pin in .vale.ini.
+styles/Google/
