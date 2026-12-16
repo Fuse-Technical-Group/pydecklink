@@ -382,6 +382,37 @@ class TestPassthroughStreaming:
 # -- Custom Allocator + Zero-Copy + Signal-Locked Capture --------------------
 
 
+def _libc_allocator_provider(
+    allocated: list[tuple[int, int]] | None = None,
+) -> pydecklink.VideoBufferAllocatorProvider:
+    """A provider backed by ``libc.malloc``/``libc.free`` through ctypes.
+
+    Appends ``(ptr, size)`` to ``allocated`` for each buffer it hands out.
+    Its callables are Python, so the SDK takes the GIL to allocate. Skips
+    the test when libc cannot be found.
+    """
+    libc_name = ctypes.util.find_library("c")
+    if libc_name is None:
+        pytest.skip("libc not found for custom-allocator test")
+    libc = ctypes.CDLL(libc_name)
+    libc.malloc.restype = ctypes.c_void_p
+    libc.malloc.argtypes = [ctypes.c_size_t]
+    libc.free.argtypes = [ctypes.c_void_p]
+
+    def py_alloc(size: int) -> int:
+        ptr = libc.malloc(size)
+        if not ptr:
+            raise MemoryError("libc.malloc returned NULL")
+        if allocated is not None:
+            allocated.append((ptr, size))
+        return ptr
+
+    def py_free(ptr: int, _size: int) -> None:
+        libc.free(ctypes.c_void_p(ptr))
+
+    return pydecklink.VideoBufferAllocatorProvider(alloc=py_alloc, free=py_free)
+
+
 class TestCustomAllocatorZeroCopy:
     """Exercise the custom-allocator + zero-copy + signal-locked path.
 
@@ -420,27 +451,7 @@ class TestCustomAllocatorZeroCopy:
     def test_zero_copy_streams_with_custom_allocator(self, output_device, input_device):
         """Stream signal-locked frames through a custom allocator,
         verify recycle behavior."""
-        libc_name = ctypes.util.find_library("c")
-        if libc_name is None:
-            pytest.skip("libc not found for custom-allocator test")
-        libc = ctypes.CDLL(libc_name)
-        libc.malloc.restype = ctypes.c_void_p
-        libc.malloc.argtypes = [ctypes.c_size_t]
-        libc.free.argtypes = [ctypes.c_void_p]
-
-        def py_alloc(size: int) -> int:
-            ptr = libc.malloc(size)
-            if not ptr:
-                raise MemoryError("libc.malloc returned NULL")
-            return ptr
-
-        def py_free(ptr: int, _size: int) -> None:
-            libc.free(ctypes.c_void_p(ptr))
-
-        provider = pydecklink.VideoBufferAllocatorProvider(
-            alloc=py_alloc,
-            free=py_free,
-        )
+        provider = _libc_allocator_provider()
 
         # Torn down in the finally below, including when setup fails:
         # an output left enabled would deny every later test the sub-device.
@@ -551,18 +562,38 @@ class TestInputFormatChange:
     NEW_MODE = pydecklink.DisplayMode.HD720p50 if _HAS_SDK else None
     SIGNAL_WAIT_S = 15
 
-    def test_input_follows_a_mode_change(self, output_device, input_device):
-        """Capture resumes in the new mode, and the input reports it."""
+    def _hold_new_mode_frame(self, output_device) -> tuple[int, int]:
+        """Hold one grey 8-bit YUV frame in ``NEW_MODE``; return its size."""
         width = pydecklink.get_mode_width(self.NEW_MODE)
         height = pydecklink.get_mode_height(self.NEW_MODE)
+        output_device.enable_video_output(self.NEW_MODE)
+        row_bytes = output_device.row_bytes_for_pixel_format(PIXEL_FORMAT, width)
+        grey = np.full(row_bytes * height, 0x80, dtype=np.uint8)
+        output_device.display_frame_sync(grey, width, height, row_bytes, PIXEL_FORMAT)
+        return width, height
+
+    def _wait_for_frame(self, pop, width, height):
+        """Pop until a signal-locked ``width`` x ``height`` frame arrives.
+
+        A time budget, not a pop count: the input delivers no-signal frames
+        at frame rate while it waits for the signal. Skips on timeout.
+        """
+        deadline = time.monotonic() + self.SIGNAL_WAIT_S
+        while time.monotonic() < deadline:
+            frame = pop(timeout_ms=1000)
+            if (
+                frame is not None
+                and frame.has_signal
+                and (frame.width, frame.height) == (width, height)
+            ):
+                return frame
+        pytest.skip("No signal in the new mode on the loopback input")
+
+    def test_input_follows_a_mode_change(self, output_device, input_device):
+        """Capture resumes in the new mode, and the input reports it."""
         disconnect = None
         try:
-            output_device.enable_video_output(self.NEW_MODE)
-            row_bytes = output_device.row_bytes_for_pixel_format(PIXEL_FORMAT, width)
-            grey = np.full(row_bytes * height, 0x80, dtype=np.uint8)
-            output_device.display_frame_sync(
-                grey, width, height, row_bytes, PIXEL_FORMAT
-            )
+            width, height = self._hold_new_mode_frame(output_device)
             disconnect = connect_ip_flows(output_device, input_device)
             input_device.enable_video_input(
                 MODE,
@@ -571,20 +602,45 @@ class TestInputFormatChange:
             )
             input_device.start_streams()
 
-            # A time budget, not a pop count: the input delivers no-signal
-            # frames at frame rate while it waits for the signal.
-            deadline = time.monotonic() + self.SIGNAL_WAIT_S
-            while time.monotonic() < deadline:
-                frame = input_device.pop_capture_frame(timeout_ms=1000)
-                if (
-                    frame is not None
-                    and frame.has_signal
-                    and (frame.width, frame.height) == (width, height)
-                ):
-                    break
-            else:
-                pytest.skip("No signal in the new mode on the loopback input")
+            self._wait_for_frame(input_device.pop_capture_frame, width, height)
             assert input_device.current_input_format.mode == self.NEW_MODE
+        finally:
+            if disconnect is not None:
+                disconnect()
+            _teardown_loopback(output_device, input_device)
+
+    def test_custom_allocator_survives_the_restart(self, output_device, input_device):
+        """Capture after the restart stays in the provider's buffers, and
+        teardown returns (issue #258).
+
+        The new mode's frame size has no prefilled buffers, so the SDK calls
+        the Python allocator on its capture thread. If stopping or disabling
+        the input held the GIL, teardown would wait on that thread while it
+        waits for the GIL.
+        """
+        allocated: list[tuple[int, int]] = []
+        provider = _libc_allocator_provider(allocated)
+        disconnect = None
+        try:
+            width, height = self._hold_new_mode_frame(output_device)
+            disconnect = connect_ip_flows(output_device, input_device)
+            input_device.enable_video_input_with_allocator(
+                mode=MODE,
+                pixel_format=PIXEL_FORMAT,
+                flags=pydecklink.VideoInputFlag.EnableFormatDetection.value,
+                allocator_provider=provider,
+                zero_copy=True,
+            )
+            input_device.start_streams()
+
+            frame = self._wait_for_frame(
+                input_device.pop_capture_frame_ref, width, height
+            )
+            address = frame.data.ctypes.data
+            assert any(ptr <= address < ptr + size for ptr, size in allocated), (
+                "a frame captured after the format change is not in a buffer "
+                "the custom allocator provided"
+            )
         finally:
             if disconnect is not None:
                 disconnect()
