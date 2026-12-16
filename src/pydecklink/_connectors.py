@@ -82,7 +82,8 @@ def connector_label(device: Device) -> str | None:
 
     Reads the device's model name, active profile, and sub-device
     index, then consults the static table. Returns ``None`` for any
-    SDK error (device closed, attributes unavailable) or unmapped
+    SDK error (device closed, attributes unavailable), profile that
+    ``ProfileID`` does not enumerate, or unmapped
     (model, profile, sub_device_index) tuple.
     """
     from pydecklink._bindings import AttributeID
@@ -91,6 +92,8 @@ def connector_label(device: Device) -> str | None:
         model = device.model_name
         profile_name = device.active_profile().name
         sub_idx = device.get_attribute_int(AttributeID.SubDeviceIndex)
-    except (RuntimeError, AttributeError):
+    # ValueError: the SDK can report a profile outside ProfileID, such
+    # as 'dflt' on IP cards, and the enum conversion rejects it.
+    except (RuntimeError, AttributeError, ValueError):
         return None
     return lookup(model, profile_name, sub_idx)
