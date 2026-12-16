@@ -90,10 +90,10 @@ def connector_label(device: Device) -> str | None:
 
     try:
         model = device.model_name
-        profile_name = device.active_profile().name
+        profile = device.active_profile()
         sub_idx = device.get_attribute_int(AttributeID.SubDeviceIndex)
-    # ValueError: the SDK can report a profile outside ProfileID, such
-    # as 'dflt' on IP cards, and the enum conversion rejects it.
-    except (RuntimeError, AttributeError, ValueError):
+    except (RuntimeError, AttributeError):
         return None
-    return lookup(model, profile_name, sub_idx)
+    if profile is None:
+        return None
+    return lookup(model, profile.name, sub_idx)
