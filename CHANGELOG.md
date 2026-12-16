@@ -1,3 +1,10 @@
+## [1.4.6](https://github.com/Fuse-Technical-Group/pydecklink/compare/v1.4.5...v1.4.6) (2026-12-16)
+
+
+### Bug Fixes
+
+* write a frame's colorimetry without marking it HDR ([#263](https://github.com/Fuse-Technical-Group/pydecklink/issues/263)) ([c769b8b](https://github.com/Fuse-Technical-Group/pydecklink/commit/c769b8b5af1f67b98ef669126a4bd3c7258fff1e))
+
 ## [1.4.5](https://github.com/Fuse-Technical-Group/pydecklink/compare/v1.4.4...v1.4.5) (2026-12-16)
 
 
