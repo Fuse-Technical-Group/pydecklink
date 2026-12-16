@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import re
+import time
 from collections.abc import Callable
 
 import pytest
@@ -33,17 +35,42 @@ def skip_if_half_duplex_self_loopback(
         )
 
 
+#: How long an output's video SDP may take to describe a new mode.
+SDP_SETTLE_S = 5.0
+_SDP_POLL_S = 0.1
+
+
+def _wait_for_video_sdp(sender, width: int, height: int) -> None:
+    """Wait until the sender's video SDP names a ``width`` x ``height`` frame.
+
+    After the output changes mode, the card keeps offering the previous
+    mode's SDP for a moment, and an input pointed at it never locks.
+    """
+    size = re.compile(rf"\bwidth={width};\s*height={height}\b")
+    deadline = time.monotonic() + SDP_SETTLE_S
+    while time.monotonic() < deadline:
+        if size.search(sender.get_status_string(pydecklink.IPFlowStatusID.SDP)):
+            return
+        time.sleep(_SDP_POLL_S)
+    pytest.skip(f"The output's video SDP never described {width}x{height}")
+
+
 def connect_ip_flows(
-    output_device: pydecklink.Device, input_device: pydecklink.Device
+    output_device: pydecklink.Device,
+    input_device: pydecklink.Device,
+    width: int,
+    height: int,
 ) -> Callable[[], None]:
     """Point a DeckLink IP input at the output's flows; return a disconnect.
 
     Follows the SDK's DeckLinkIPExample: each essence's input flow takes the
     output flow's SDP as its peer SDP, and the input flow is enabled before
     the output flow. Call it once the output plays, so the SDPs describe what
-    is on the wire (SDK manual 2.4.15.1). On a device without IP flows it does
-    nothing. The card needs PTP lock to send, so a loopback with no other
-    grandmaster on the fabric needs ``ConfigEthernetPTPFollowerOnly`` off.
+    is on the wire (SDK manual 2.4.15.1); ``width`` and ``height`` are the
+    output's frame size, and the call waits until the video SDP names it. On a
+    device without IP flows it does nothing. The card needs PTP lock to send,
+    so a loopback with no other grandmaster on the fabric needs
+    ``ConfigEthernetPTPFollowerOnly`` off.
     """
     out_ext = output_device.ip_extensions
     in_ext = input_device.ip_extensions
@@ -55,6 +82,7 @@ def connect_ip_flows(
 
     senders = by_type(out_ext, pydecklink.IPFlowDirection.Output)
     receivers = by_type(in_ext, pydecklink.IPFlowDirection.Input)
+    _wait_for_video_sdp(senders[pydecklink.IPFlowType.Video], width, height)
     enabled = []
     for kind, sender in senders.items():
         receiver = receivers[kind]

@@ -452,6 +452,7 @@ class TestCustomAllocatorZeroCopy:
         """Stream signal-locked frames through a custom allocator,
         verify recycle behavior."""
         provider = _libc_allocator_provider()
+        disconnect = None
 
         # Torn down in the finally below, including when setup fails:
         # an output left enabled would deny every later test the sub-device.
@@ -472,6 +473,16 @@ class TestCustomAllocatorZeroCopy:
                     duration=FRAME_DURATION,
                     timescale=TIMESCALE,
                 )
+
+            # Pre-roll output and start playback. Playback runs before the
+            # input is set up so an IP output's SDP describes the stream
+            # (SDK manual 2.4.15.1); an IP input needs that SDP as its peer
+            # before capture is enabled (2.4.15.2).
+            for i in range(preroll):
+                schedule_pattern(i * FRAME_DURATION)
+            output_device.start_scheduled_playback(start_time=0, timescale=TIMESCALE)
+            display_time = preroll * FRAME_DURATION
+            disconnect = connect_ip_flows(output_device, input_device, WIDTH, HEIGHT)
 
             # Set up input side with the custom allocator.
             input_device.enable_video_input_with_allocator(
@@ -496,12 +507,6 @@ class TestCustomAllocatorZeroCopy:
             allocated_after_prefill = in_alloc.allocated_count
 
             input_device.start_streams()
-
-            # Pre-roll output and start playback.
-            for i in range(preroll):
-                schedule_pattern(i * FRAME_DURATION)
-            output_device.start_scheduled_playback(start_time=0, timescale=TIMESCALE)
-            display_time = preroll * FRAME_DURATION
 
             # Drain no-signal frames until signal locks.
             signal_acquired = False
@@ -545,6 +550,8 @@ class TestCustomAllocatorZeroCopy:
                 f"broken"
             )
         finally:
+            if disconnect is not None:
+                disconnect()
             _teardown_loopback(output_device, input_device)
 
 
@@ -594,7 +601,7 @@ class TestInputFormatChange:
         disconnect = None
         try:
             width, height = self._hold_new_mode_frame(output_device)
-            disconnect = connect_ip_flows(output_device, input_device)
+            disconnect = connect_ip_flows(output_device, input_device, width, height)
             input_device.enable_video_input(
                 MODE,
                 PIXEL_FORMAT,
@@ -623,7 +630,7 @@ class TestInputFormatChange:
         disconnect = None
         try:
             width, height = self._hold_new_mode_frame(output_device)
-            disconnect = connect_ip_flows(output_device, input_device)
+            disconnect = connect_ip_flows(output_device, input_device, width, height)
             input_device.enable_video_input_with_allocator(
                 mode=MODE,
                 pixel_format=PIXEL_FORMAT,
