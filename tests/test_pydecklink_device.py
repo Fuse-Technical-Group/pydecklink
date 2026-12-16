@@ -54,3 +54,18 @@ class TestDeviceInfo:
 
     def test_device_info_exists(self):
         assert hasattr(pydecklink, "DeviceInfo")
+
+
+@pytest.mark.hardware
+def test_active_profile_is_a_profile_id_or_none():
+    """Every sub-device reports a ``ProfileID``, or ``None`` for a profile the
+    SDK does not enumerate, such as ``'dflt'`` on DeckLink IP cards (#235)."""
+    try:
+        count = pydecklink.device_count()
+    except RuntimeError:
+        pytest.skip("No DeckLink driver installed")
+    if count == 0:
+        pytest.skip("No DeckLink hardware present")
+    for index in range(count):
+        profile = pydecklink.Device(index=index).active_profile()
+        assert profile is None or isinstance(profile, pydecklink.ProfileID)

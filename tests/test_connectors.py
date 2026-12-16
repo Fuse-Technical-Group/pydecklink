@@ -95,12 +95,12 @@ class TestModuleFunction:
 
     def test_profile_outside_enum_returns_none(self):
         # An IP card reports a profile FourCC that ProfileID does not
-        # enumerate, so converting it raises ValueError (issue #235).
+        # enumerate, which active_profile() returns as None (issue #235).
         class _UnknownProfileDevice:
             model_name = "DeckLink IP 100G"
 
             def active_profile(self):
-                raise ValueError("1684434036 is not a valid ProfileID")
+                return None
 
             def get_attribute_int(self, _attribute):
                 return 0

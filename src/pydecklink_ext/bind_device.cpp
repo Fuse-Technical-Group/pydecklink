@@ -2,9 +2,11 @@
 #include "bind_input.h"   // Complete InputCallback type for ~Device synthesis.
 #include "bind_output.h"  // Complete OutputCallback type for ~Device synthesis.
 #include "bind_profile.h" // Complete ProfileManager type for ~Device synthesis.
+#include <nanobind/stl/optional.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/tuple.h>
 #include <nanobind/stl/vector.h>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -15,6 +17,22 @@
 // rule shared by the ``mode`` property and ``__repr__`` (§spec:5.11).
 static bool has_resolvable_mode(const ReferenceStatus& s) {
     return s.locked && s.mode != bmdModeUnknown;
+}
+
+// The profile ``value`` names, or nullopt when ``BMDProfileID`` lacks it.
+// A DeckLink IP card reports 'dflt', which no SDK header defines, and the
+// ``ProfileID`` enum conversion would raise on it.
+static std::optional<_BMDProfileID> known_profile_id(int64_t value) {
+    switch (value) {
+    case bmdProfileOneSubDeviceFullDuplex:
+    case bmdProfileOneSubDeviceHalfDuplex:
+    case bmdProfileTwoSubDevicesFullDuplex:
+    case bmdProfileTwoSubDevicesHalfDuplex:
+    case bmdProfileFourSubDevicesHalfDuplex:
+        return static_cast<_BMDProfileID>(value);
+    default:
+        return std::nullopt;
+    }
 }
 
 // --- Device implementation ---
@@ -232,7 +250,7 @@ nb::class_<Device> init_decklink_device(nb::module_& m) {
             nb::arg("attr_id"),
             "Get an integer profile attribute.")
         .def("active_profile",
-            [](Device& self) -> _BMDProfileID {
+            [](Device& self) -> std::optional<_BMDProfileID> {
                 ComPtr<IDeckLinkProfileAttributes> attrs;
                 if (self.dl->QueryInterface(IID_IDeckLinkProfileAttributes, (void**)attrs.put()) != S_OK)
                     throw std::runtime_error("Device does not support profile attributes");
@@ -240,9 +258,11 @@ nb::class_<Device> init_decklink_device(nb::module_& m) {
                 HRESULT hr = attrs->GetInt(BMDDeckLinkProfileID, &value);
                 if (hr != S_OK)
                     throw std::runtime_error("Failed to read ProfileID (HRESULT " + std::to_string(hr) + ")");
-                return static_cast<_BMDProfileID>(value);
+                return known_profile_id(value);
             },
-            "Return the active profile ID for this device.")
+            "Return the active profile ID for this device, or None when "
+            "the SDK reports a profile ``ProfileID`` does not enumerate, "
+            "as DeckLink IP cards do.")
         // ``set_profile`` is defined in bind_profile.cpp so it can
         // delegate through the same helpers used by ``ProfileManager``
         // and ``Profile``.

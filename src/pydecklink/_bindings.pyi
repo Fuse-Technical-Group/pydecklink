@@ -661,8 +661,10 @@ class Device:
     def get_attribute_int(self, attr_id: AttributeID) -> int:
         """Get an integer profile attribute."""
 
-    def active_profile(self) -> ProfileID:
-        """Return the active profile ID for this device."""
+    def active_profile(self) -> ProfileID | None:
+        """
+        Return the active profile ID for this device, or None when the SDK reports a profile ``ProfileID`` does not enumerate, as DeckLink IP cards do.
+        """
 
     def get_attribute_flag(self, attr_id: AttributeID) -> bool:
         """Get a boolean profile attribute."""
