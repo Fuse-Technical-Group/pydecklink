@@ -1,3 +1,10 @@
+## [1.4.3](https://github.com/Fuse-Technical-Group/pydecklink/compare/v1.4.2...v1.4.3) (2026-12-16)
+
+
+### Bug Fixes
+
+* **input:** restart capture after a format change as the SDK documents ([#257](https://github.com/Fuse-Technical-Group/pydecklink/issues/257)) ([01e9fe4](https://github.com/Fuse-Technical-Group/pydecklink/commit/01e9fe431f296d867e95cce111072f737b0cfb6c)), closes [#254](https://github.com/Fuse-Technical-Group/pydecklink/issues/254)
+
 ## [1.4.2](https://github.com/Fuse-Technical-Group/pydecklink/compare/v1.4.1...v1.4.2) (2026-12-16)
 
 
