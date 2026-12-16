@@ -68,7 +68,7 @@ not skip).
   devel — `cuda-python` links to `libcudart.so` via `dlopen`, no `nvcc`
   needed. CUDA 13 matches `cuda-python` latest on PyPI; the optional
   pyproject extra (`cuda-examples = ["cuda-python>=12"]`) stays loose.
-  If a downstream tool ever forces CUDA 12 (e.g. ONNX Runtime lags
+  If a downstream tool ever forces CUDA 12 (for example, ONNX Runtime lags
   major CUDA bumps), swap the base tag and pin
   `cuda-python>=12,<13` in `pyproject.toml`.
 - **GPU passthrough:** CDI (`--device=nvidia.com/gpu=all`) for podman
