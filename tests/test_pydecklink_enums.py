@@ -260,13 +260,16 @@ class TestEOTF:
         assert hasattr(pydecklink, "EOTF")
 
     def test_cta_861_3_values(self):
-        # Integer codes per CTA-861.3: 0 reserved, 1 SDR, 2 PQ, 3 HLG.
-        assert pydecklink.EOTF.SDR.value == 1
+        # CTA-861.3 codes, named as the SDK's SignalGenHDR sample names them:
+        # 0 traditional gamma SDR, 1 traditional gamma HDR, 2 PQ, 3 HLG.
+        assert pydecklink.EOTF.SDR.value == 0
+        assert pydecklink.EOTF.HDR.value == 1
         assert pydecklink.EOTF.PQ.value == 2
         assert pydecklink.EOTF.HLG.value == 3
 
-    def test_reserved_value(self):
-        assert pydecklink.EOTF.Reserved.value == 0
+    def test_members_are_the_defined_codes(self):
+        # Codes 4-7 are reserved; a frame carrying one reads EOTF as None.
+        assert [m.name for m in pydecklink.EOTF] == ["SDR", "HDR", "PQ", "HLG"]
 
 
 class TestColorspace:

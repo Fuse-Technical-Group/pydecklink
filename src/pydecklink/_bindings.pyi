@@ -443,9 +443,9 @@ class Colorspace(enum.Enum):
     Rec2020 = 842019376
 
 class EOTF(enum.Enum):
-    Reserved = 0
+    SDR = 0
 
-    SDR = 1
+    HDR = 1
 
     PQ = 2
 
@@ -1095,6 +1095,11 @@ class MutableFrame:
 
     def set_hdr_metadata(self, metadata: HDRMetadata) -> None:
         """Attach HDR10 static metadata and set FrameFlag.ContainsHDRMetadata."""
+
+    def set_colorimetry(self, colorspace: Colorspace, eotf: EOTF = EOTF.SDR) -> None:
+        """
+        Write the frame's colorspace and EOTF and clear FrameFlag.ContainsHDRMetadata. set_hdr_metadata writes them with HDR10 mastering metadata.
+        """
 
     @property
     def data(self) -> Annotated[NDArray[numpy.uint8], dict(shape=(None,))]:

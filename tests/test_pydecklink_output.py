@@ -202,6 +202,18 @@ class TestHDRMetadataMethods:
         assert hasattr(pydecklink.Device, "display_frame_sync_frame")
 
 
+class TestColorimetryMethod:
+    """set_colorimetry writes colorspace and EOTF alone."""
+
+    def test_set_colorimetry_signature(self):
+        # The EOTF defaults to SDR, so a caller tagging an SDR frame's
+        # colorspace names only the colorspace.
+        assert pydecklink.MutableFrame.set_colorimetry.__doc__.startswith(
+            "set_colorimetry(self, colorspace: pydecklink._bindings.Colorspace, "
+            "eotf: pydecklink._bindings.EOTF = EOTF.SDR) -> None"
+        )
+
+
 @pytest.mark.hardware
 class TestHDRMetadataRoundTrip:
     """Set HDR metadata on a device-created frame and read it back.
@@ -232,6 +244,45 @@ class TestHDRMetadataRoundTrip:
             frame.set_hdr_metadata(md)
             # Setting metadata raises the ContainsHDRMetadata frame flag.
             assert frame.flags & pydecklink.FrameFlag.ContainsHDRMetadata.value
+        finally:
+            dev.disable_video_output()
+
+
+@pytest.mark.hardware
+class TestColorimetryFlag:
+    """set_colorimetry leaves a device-created frame unmarked as HDR.
+
+    Requires hardware: IDeckLinkOutput::CreateVideoFrame needs an
+    output-capable device to allocate a frame.
+    """
+
+    @staticmethod
+    def _frame(dev):
+        width, height = 1920, 1080
+        pf = pydecklink.PixelFormat.Format10BitYUV
+        row_bytes = dev.row_bytes_for_pixel_format(pf, width)
+        return dev.create_video_frame(width, height, row_bytes, pf)
+
+    def test_colorimetry_does_not_mark_hdr(self):
+        dev = pydecklink.Device(0)
+        dev.enable_video_output(pydecklink.DisplayMode.HD1080p2997)
+        try:
+            frame = self._frame(dev)
+            frame.set_colorimetry(pydecklink.Colorspace.Rec2020)
+            assert not frame.flags & pydecklink.FrameFlag.ContainsHDRMetadata.value
+        finally:
+            dev.disable_video_output()
+
+    def test_colorimetry_clears_hdr_flag(self):
+        dev = pydecklink.Device(0)
+        if not dev.supports_hdr:
+            pytest.skip("device does not support HDR metadata")
+        dev.enable_video_output(pydecklink.DisplayMode.HD1080p2997)
+        try:
+            frame = self._frame(dev)
+            frame.set_hdr_metadata(pydecklink.HDRMetadata())
+            frame.set_colorimetry(pydecklink.Colorspace.Rec709, pydecklink.EOTF.SDR)
+            assert not frame.flags & pydecklink.FrameFlag.ContainsHDRMetadata.value
         finally:
             dev.disable_video_output()
 

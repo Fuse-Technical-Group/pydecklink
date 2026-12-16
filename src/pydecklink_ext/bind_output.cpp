@@ -9,6 +9,35 @@
 #include <stdexcept>
 #include <string>
 
+namespace {
+
+/// Query the frame's mutable metadata extension on each write, as the SDK's
+/// SignalGenHDR sample does, so the frame holds no extra reference.
+ComPtr<IDeckLinkVideoFrameMutableMetadataExtensions> mutable_metadata(MutableFrame& mf) {
+    if (!mf.frame)
+        throw std::runtime_error("MutableFrame has no frame");
+    ComPtr<IDeckLinkVideoFrameMutableMetadataExtensions> ext;
+    if (mf.frame->QueryInterface(
+            IID_IDeckLinkVideoFrameMutableMetadataExtensions,
+            (void**)ext.put()) != S_OK || !ext)
+        throw std::runtime_error("Frame does not support mutable HDR metadata");
+    return ext;
+}
+
+/// Write the colorspace and EOTF, the two values every frame's colorimetry
+/// carries whether or not it carries HDR10 mastering metadata.
+void write_colorimetry(IDeckLinkVideoFrameMutableMetadataExtensions* ext,
+                       _BMDColorspace colorspace, EOTF eotf) {
+    if (ext->SetInt(bmdDeckLinkFrameMetadataColorspace,
+                    static_cast<int64_t>(colorspace)) != S_OK)
+        throw std::runtime_error("Failed to set the frame's colorspace");
+    if (ext->SetInt(bmdDeckLinkFrameMetadataHDRElectroOpticalTransferFunc,
+                    static_cast<int64_t>(eotf)) != S_OK)
+        throw std::runtime_error("Failed to set the frame's EOTF");
+}
+
+}  // namespace
+
 void init_decklink_output(nb::module_& m, nb::class_<Device>& device) {
 
     // -- OutputStatus --
@@ -90,18 +119,8 @@ void init_decklink_output(nb::module_& m, nb::class_<Device>& device) {
             "Frame flags bitmask (see FrameFlag).")
         .def("set_hdr_metadata",
             [](MutableFrame& mf, const HDRMetadata& md) {
-                if (!mf.frame)
-                    throw std::runtime_error("MutableFrame has no frame");
-                ComPtr<IDeckLinkVideoFrameMutableMetadataExtensions> ext;
-                if (mf.frame->QueryInterface(
-                        IID_IDeckLinkVideoFrameMutableMetadataExtensions,
-                        (void**)ext.put()) != S_OK || !ext)
-                    throw std::runtime_error(
-                        "Frame does not support mutable HDR metadata");
-                ext->SetInt(bmdDeckLinkFrameMetadataColorspace,
-                            static_cast<int64_t>(md.colorspace));
-                ext->SetInt(bmdDeckLinkFrameMetadataHDRElectroOpticalTransferFunc,
-                            static_cast<int64_t>(md.eotf));
+                auto ext = mutable_metadata(mf);
+                write_colorimetry(ext.get(), md.colorspace, md.eotf);
                 ext->SetFloat(bmdDeckLinkFrameMetadataHDRDisplayPrimariesRedX, md.red_x);
                 ext->SetFloat(bmdDeckLinkFrameMetadataHDRDisplayPrimariesRedY, md.red_y);
                 ext->SetFloat(bmdDeckLinkFrameMetadataHDRDisplayPrimariesGreenX, md.green_x);
@@ -120,6 +139,16 @@ void init_decklink_output(nb::module_& m, nb::class_<Device>& device) {
             },
             nb::arg("metadata"),
             "Attach HDR10 static metadata and set FrameFlag.ContainsHDRMetadata.")
+        .def("set_colorimetry",
+            [](MutableFrame& mf, _BMDColorspace colorspace, EOTF eotf) {
+                auto ext = mutable_metadata(mf);
+                write_colorimetry(ext.get(), colorspace, eotf);
+                mf.frame->SetFlags(mf.frame->GetFlags() & ~bmdFrameContainsHDRMetadata);
+            },
+            nb::arg("colorspace"), nb::arg("eotf") = EOTF::SDR,
+            "Write the frame's colorspace and EOTF and clear "
+            "FrameFlag.ContainsHDRMetadata. set_hdr_metadata writes them "
+            "with HDR10 mastering metadata.")
         .def_prop_ro("data", [](nb::handle self) {
             // The write access window is opened when the wrapper is
             // constructed (acquire_output_frame / create_video_frame)

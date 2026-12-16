@@ -71,8 +71,8 @@ inline std::optional<_BMDColorspace> colorspace_from_int(int64_t value) {
 
 inline std::optional<EOTF> eotf_from_int(int64_t value) {
     switch (value) {
-        case static_cast<int64_t>(EOTF::Reserved):
         case static_cast<int64_t>(EOTF::SDR):
+        case static_cast<int64_t>(EOTF::HDR):
         case static_cast<int64_t>(EOTF::PQ):
         case static_cast<int64_t>(EOTF::HLG):
             return static_cast<EOTF>(value);

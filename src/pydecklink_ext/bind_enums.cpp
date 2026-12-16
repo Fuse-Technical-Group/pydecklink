@@ -315,8 +315,8 @@ void init_decklink_enums(nb::module_& m) {
     // these as a raw int with no enum of its own; pydecklink defines the
     // code points (§spec:hdr-metadata).
     nb::enum_<EOTF>(m, "EOTF")
-        .value("Reserved", EOTF::Reserved)
         .value("SDR", EOTF::SDR)
+        .value("HDR", EOTF::HDR)
         .value("PQ", EOTF::PQ)
         .value("HLG", EOTF::HLG);
 

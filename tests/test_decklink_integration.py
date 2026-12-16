@@ -686,12 +686,16 @@ class TestInputFormatChange:
 # -- Captured Frame Metadata --------------------------------------------------
 
 
-def _capture_after_sync_frame(output_device, input_device, metadata, zero_copy):
+def _capture_after_sync_frame(
+    output_device, input_device, metadata, zero_copy, colorimetry=None
+):
     """Hold one 10-bit YUV frame on the output, return a signal-locked capture.
 
     ``metadata`` (an ``HDRMetadata`` or ``None``) attaches to the held
-    frame; the capture reads back what arrived over SDI. Returns ``None``
-    when the input never locks. The caller tears down.
+    frame, and ``colorimetry`` (a ``(Colorspace, EOTF)`` pair or ``None``)
+    is written with ``set_colorimetry``; the capture reads back what
+    arrived over SDI. Returns ``None`` when the input never locks. The
+    caller tears down.
     """
     pixel_format = pydecklink.PixelFormat.Format10BitYUV
     output_device.enable_video_output(MODE)
@@ -701,16 +705,24 @@ def _capture_after_sync_frame(output_device, input_device, metadata, zero_copy):
     frame.data.view(np.uint32)[:] = mid_grey
     if metadata is not None:
         frame.set_hdr_metadata(metadata)
+    if colorimetry is not None:
+        frame.set_colorimetry(*colorimetry)
     output_device.display_frame_sync_frame(frame)
 
+    if metadata is not None:
+        sdp_colorimetry, tcs = "BT2100", "PQ"
+    elif colorimetry is not None and colorimetry[0] == pydecklink.Colorspace.Rec2020:
+        sdp_colorimetry, tcs = "BT2020", "SDR"
+    else:
+        sdp_colorimetry, tcs = "BT709", "SDR"
     connect_ip_flows(
         output_device,
         input_device,
         WIDTH,
         HEIGHT,
         depth=10,
-        colorimetry="BT709" if metadata is None else "BT2100",
-        tcs="SDR" if metadata is None else "PQ",
+        colorimetry=sdp_colorimetry,
+        tcs=tcs,
     )
     input_device.enable_video_input(MODE, pixel_format, zero_copy=zero_copy)
     input_device.start_streams()
@@ -766,6 +778,26 @@ class TestCaptureFrameMetadata:
                 "max_fall",
             ):
                 assert getattr(got, field) == pytest.approx(getattr(sent, field)), field
+        finally:
+            _teardown_loopback(output_device, input_device)
+
+    def test_sdr_colorimetry_round_trips(self, output_device, input_device):
+        # A Rec.2020 SDR frame arrives with its colorspace and EOTF and is
+        # not marked HDR.
+        try:
+            frame = _capture_after_sync_frame(
+                output_device,
+                input_device,
+                None,
+                zero_copy=False,
+                colorimetry=(pydecklink.Colorspace.Rec2020, pydecklink.EOTF.SDR),
+            )
+            if frame is None:
+                pytest.skip("No SDI signal on loopback input — check OUT→IN cabling")
+            assert frame.colorspace == pydecklink.Colorspace.Rec2020
+            assert frame.eotf == pydecklink.EOTF.SDR
+            assert not frame.flags & pydecklink.FrameFlag.ContainsHDRMetadata.value
+            assert frame.hdr_metadata is None
         finally:
             _teardown_loopback(output_device, input_device)
 

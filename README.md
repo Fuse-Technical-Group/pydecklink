@@ -131,6 +131,11 @@ A captured frame also reports the colorimetry and HDR10 metadata that
 arrived with it. `.colorspace`, `.eotf`, and `.hdr_metadata` (an
 `HDRMetadata`) each read `None` when the signal carried none.
 
+An output frame carries the same values. `MutableFrame.set_colorimetry`
+writes a frame's colorspace and EOTF, and the EOTF defaults to SDR.
+`MutableFrame.set_hdr_metadata` writes them with an HDR10 record and marks
+the frame as HDR.
+
 ### IP cards
 
 A DeckLink IP card runs its own IP stack. The host therefore has no network
