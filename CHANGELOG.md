@@ -1,3 +1,10 @@
+## [1.4.5](https://github.com/Fuse-Technical-Group/pydecklink/compare/v1.4.4...v1.4.5) (2026-12-16)
+
+
+### Bug Fixes
+
+* **device:** return None from active_profile for an unenumerated profile ([#261](https://github.com/Fuse-Technical-Group/pydecklink/issues/261)) ([359d91f](https://github.com/Fuse-Technical-Group/pydecklink/commit/359d91f8fb8dd8176849ef5e627db64447b6b0c6)), closes [#235](https://github.com/Fuse-Technical-Group/pydecklink/issues/235)
+
 ## [1.4.4](https://github.com/Fuse-Technical-Group/pydecklink/compare/v1.4.3...v1.4.4) (2026-12-16)
 
 
