@@ -643,9 +643,14 @@ light levels:
   `FrameFlag.ContainsHDRMetadata`. Written through the frame's
   `IDeckLinkVideoFrameMutableMetadataExtensions` interface.
 
+`EOTF` carries the CTA-861.3 code points the SDK's SignalGenHDR sample
+names: `SDR` (0, traditional gamma, SDR luminance range), `HDR` (1,
+traditional gamma, HDR luminance range), `PQ` (2) and `HLG` (3). Codes 4–7
+are reserved, so a frame carrying one reads `eotf` as `None`.
+
 `HDRMetadata` fields:
 
-- `eotf: EOTF` — electro-optical transfer function (SDR, PQ, HLG).
+- `eotf: EOTF` — electro-optical transfer function.
 - `colorspace: Colorspace` — defaults to `Rec2020`.
 - display primaries and white point as (x, y) chromaticities —
   default to Rec.2020.
@@ -859,7 +864,7 @@ nanobind refuses a raw value naming no member.
 | `DisplayModeFlag` | `BMDDisplayModeFlags` | 3D, colourspace support |
 | `PixelFormat` | `BMDPixelFormat` | YUV 8/10-bit, RGB 8/10/12-bit |
 | `Colorspace` | `BMDColorspace` | Rec.601, Rec.709, Rec.2020 |
-| `EOTF` | `EOTF` | SDR, PQ, HLG (§spec:hdr-metadata) |
+| `EOTF` | `EOTF` | SDR, HDR, PQ, HLG: CTA-861.3 codes 0–3 (§spec:hdr-metadata) |
 | `VideoInputFlag` | `BMDVideoInputFlags` | Format detection, etc. |
 | `VideoOutputFlag` | `BMDVideoOutputFlags` | VANC, RP188, etc. |
 | `VideoOutputConversionMode` | `BMDVideoOutputConversionMode` | Letterbox, anamorphic, centre cut |
@@ -1835,23 +1840,18 @@ held with `display_frame_sync_frame`:
 
 | Sent | `flags` | `colorspace` | `eotf` | `hdr_metadata` |
 |---|---|---|---|---|
-| No metadata | `0x0` | `Rec709` | `Reserved` (0) | `None` |
-| `set_hdr_metadata(EOTF.SDR, Rec709)` | `0x0` | `Rec709` | `Reserved` (0) | `None` |
+| No metadata | `0x0` | `Rec709` | `SDR` (0) | `None` |
+| `set_hdr_metadata(EOTF.HDR, Rec709)` | `0x0` | `Rec709` | `SDR` (0) | `None` |
 | `set_hdr_metadata(EOTF.PQ, Rec2020, max_cll=4000)` | `0x2` | `Rec2020` | `PQ` | every field as sent |
 | `set_hdr_metadata(EOTF.HLG, Rec2020)` | `0x2` | `Rec2020` | `HLG` | eotf and colorspace; every float `NaN` |
 
 - **SDI carries the whole HDR10 record.** Primaries, white point,
   mastering luminance and both light levels round-trip at the precision
   sent. The zero-copy and copy paths read the same values.
-- **An SDR frame arrives as no metadata.** The card does not signal
-  `ContainsHDRMetadata` for SDR, so the SDR case reads exactly as the
-  plain frame does.
-- **An SDR input reads EOTF code 0, which `EOTF` names `Reserved`.**
-  CTA-861.3 defines 0 as traditional gamma, SDR luminance range, and 1
-  as traditional gamma, HDR luminance range. `EOTF.SDR` is 1, so the
-  output sends the HDR-range code and the input reports 0. The enum's
-  names for 0 and 1 are a separate defect; this section reports what
-  the SDK returns.
+- **Traditional-gamma HDR arrives as SDR with no metadata.** The card
+  signals neither `ContainsHDRMetadata` nor code 1 for a frame sent with
+  `EOTF.HDR`, so the input reports code 0 and the frame reads exactly as
+  the plain frame does.
 - **Every SDI input reports a colorspace.** A 1080p signal without
   metadata reads `Rec709`.
 - **HLG carries no mastering volume.** The SDK answers `GetFloat` with

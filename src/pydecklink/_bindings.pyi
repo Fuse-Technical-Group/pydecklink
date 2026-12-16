@@ -443,9 +443,9 @@ class Colorspace(enum.Enum):
     Rec2020 = 842019376
 
 class EOTF(enum.Enum):
-    Reserved = 0
+    SDR = 0
 
-    SDR = 1
+    HDR = 1
 
     PQ = 2
 
