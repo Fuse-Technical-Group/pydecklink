@@ -1096,6 +1096,11 @@ class MutableFrame:
     def set_hdr_metadata(self, metadata: HDRMetadata) -> None:
         """Attach HDR10 static metadata and set FrameFlag.ContainsHDRMetadata."""
 
+    def set_colorimetry(self, colorspace: Colorspace, eotf: EOTF = EOTF.SDR) -> None:
+        """
+        Write the frame's colorspace and EOTF and clear FrameFlag.ContainsHDRMetadata. set_hdr_metadata writes them with HDR10 mastering metadata.
+        """
+
     @property
     def data(self) -> Annotated[NDArray[numpy.uint8], dict(shape=(None,))]:
         """Writeable numpy uint8 view of the frame buffer."""

@@ -642,6 +642,11 @@ light levels:
   HDR10 static metadata to the frame and sets
   `FrameFlag.ContainsHDRMetadata`. Written through the frame's
   `IDeckLinkVideoFrameMutableMetadataExtensions` interface.
+- `MutableFrame.set_colorimetry(colorspace: Colorspace, eotf: EOTF =
+  EOTF.SDR)` — writes `bmdDeckLinkFrameMetadataColorspace` and
+  `bmdDeckLinkFrameMetadataHDRElectroOpticalTransferFunc` alone and clears
+  `FrameFlag.ContainsHDRMetadata`. Written through the same interface,
+  queried on each call as `set_hdr_metadata` queries it.
 
 `EOTF` carries the CTA-861.3 code points the SDK's SignalGenHDR sample
 names: `SDR` (0, traditional gamma, SDR luminance range), `HDR` (1,
@@ -677,6 +682,17 @@ immediate `DisplayVideoFrameSync` model, not scheduled playback.
 internally, leaving nowhere to attach metadata. A caller-built frame
 gives the synchronous and scheduled paths one metadata attachment
 point and unblocks custom pixel packing.
+
+#### Why colorimetry without HDR metadata
+
+A Rec.2020 SDR frame, or an HLG frame, signals its colorspace and EOTF and
+has no mastering-display record to send. The SDK's SignalGenHDR sample
+writes the colorspace and EOTF for every EOTF and sets
+`bmdFrameContainsHDRMetadata` only for PQ, clearing it otherwise
+(`UpdateFrameMetadata`). `set_hdr_metadata` always sets the flag and writes
+every HDR10 float, so on its own it cannot describe such a frame.
+`set_colorimetry` is the half of that sequence the sample runs for every
+EOTF; `set_hdr_metadata` remains the whole of it for PQ.
 
 #### Why frame-level, not device-level
 
@@ -1854,6 +1870,10 @@ held with `display_frame_sync_frame`:
   the plain frame does.
 - **Every SDI input reports a colorspace.** A 1080p signal without
   metadata reads `Rec709`.
+- **Colorimetry alone arrives as sent.** A DeckLink IP 100G under Desktop
+  Video 16.5, looped back to itself over its IP flows, captures a frame
+  sent with `set_colorimetry(Rec2020, EOTF.SDR)` as `Rec2020` and `SDR`,
+  without `ContainsHDRMetadata`, and with `hdr_metadata` `None`.
 - **HLG carries no mastering volume.** The SDK answers `GetFloat` with
   failure for each HDR10 float, hence `NaN`.
 
